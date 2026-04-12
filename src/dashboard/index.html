@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>pVIX Dashboard</title>
+  <style>
+    :root {
+      --bg-primary: #0f1118;
+      --bg-secondary: #1a1d2e;
+      --bg-tertiary: #242840;
+      --text-primary: #e4e7f1;
+      --text-secondary: #8b8fa3;
+      --border: #2a2e45;
+      --green: #10b981;
+      --cyan: #06b6d4;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --red-dark: #991b1b;
+      --font: 'Inter', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { background: var(--bg-primary); color: var(--text-primary); font-family: var(--font); }
+    #root { max-width: 1200px; margin: 0 auto; padding: 20px; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="module" src="./main.tsx"></script>
+</body>
+</html>

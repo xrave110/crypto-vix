@@ -1,0 +1,39 @@
+{
+  "name": "pvix",
+  "version": "1.0.0",
+  "description": "pVIX — Perp-Based Crypto Volatility Index with real Drift Protocol data",
+  "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "build": "tsc && vite build",
+    "build:server": "tsc",
+    "dev": "tsx src/index.ts",
+    "dev:dashboard": "vite",
+    "collect": "tsx src/collector.ts",
+    "collect:once": "tsx src/collector.ts --once",
+    "api": "tsx src/api/server.ts",
+    "db:reset": "rm -f data/pvix.db && tsx src/db/migrate.ts"
+  },
+  "dependencies": {
+    "@drift-labs/sdk": "^2.107.0",
+    "@solana/web3.js": "^1.98.0",
+    "better-sqlite3": "^11.8.0",
+    "fastify": "^5.3.0",
+    "@fastify/cors": "^10.0.0"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.13",
+    "@types/node": "^22.15.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0",
+    "vite": "^6.3.0",
+    "@vitejs/plugin-react": "^4.4.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "lightweight-charts": "^4.2.0"
+  }
+}
