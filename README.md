@@ -12,9 +12,10 @@ Traditional finance has the **VIX** — a single number that tells everyone, fro
 
 **Crypto has nothing equivalent.** Its options markets are thin, fragmented across venues like Deribit, and unrepresentative of the wider market. There's no agreed-upon, transparent, always-on way to answer a basic question:
 
-> *"How scared is the crypto market right now?"*
+> _"How scared is the crypto market right now?"_
 
 Without a fear index, crypto is missing the entire stack of instruments that sit on top of one:
+
 - No volatility benchmark for risk models
 - No regime-aware hedging signals for funds
 - No retail-accessible way to bet on volatility itself
@@ -32,12 +33,12 @@ One number. Five regimes. 24/7 on-chain.
 
 pVIX isn't a Solana app because Solana is trendy — it's on Solana because the instrument itself requires what only Solana can deliver at this price point:
 
-| Requirement | Why pVIX needs it | Why Solana |
-|---|---|---|
-| **Frequent oracle updates** | A fear index loses meaning if it lags the market. pVIX pushes hourly now, and must eventually go sub-minute. | Sub-second block times and ~$0.00025 tx fees make continuous publication economically viable. Ethereum L1 would cost dollars per push. |
-| **Composability for derivatives** | The value of a volatility index is the stack of products built on it — options, vaults, swaps. | Anchor's account model and SPL tokens make building YES/NO markets on top of a PDA oracle a single-program design. |
-| **Retail-grade UX** | Binary options are a retail product. Users won't wait 12 seconds and pay $8 to place a bet. | Wallet-adapter + fast finality = the bet feels like using a web app, not signing a mortgage. |
-| **Deepest Solana-native perp liquidity ecosystem** | pVIX aggregates Hyperliquid, Aster, and **Pacifica** (Solana's top perp DEX). Solana hosts one of the three primary data sources natively. | After the Drift Protocol April 2026 exploit, Pacifica became the definitive on-chain Solana perps venue — and it's natively readable. |
+| Requirement                                        | Why pVIX needs it                                                                                                                          | Why Solana                                                                                                                             |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| **Frequent oracle updates**                        | A fear index loses meaning if it lags the market. pVIX pushes hourly now, and must eventually go sub-minute.                               | Sub-second block times and ~$0.00025 tx fees make continuous publication economically viable. Ethereum L1 would cost dollars per push. |
+| **Composability for derivatives**                  | The value of a volatility index is the stack of products built on it — options, vaults, swaps.                                             | Anchor's account model and SPL tokens make building YES/NO markets on top of a PDA oracle a single-program design.                     |
+| **Retail-grade UX**                                | Binary options are a retail product. Users won't wait 12 seconds and pay $8 to place a bet.                                                | Wallet-adapter + fast finality = the bet feels like using a web app, not signing a mortgage.                                           |
+| **Deepest Solana-native perp liquidity ecosystem** | pVIX aggregates Hyperliquid, Aster, and **Pacifica** (Solana's top perp DEX). Solana hosts one of the three primary data sources natively. | After the Drift Protocol April 2026 exploit, Pacifica became the definitive on-chain Solana perps venue — and it's natively readable.  |
 
 Ethereum L1 is too slow and expensive for continuous oracle publication. L2s fragment liquidity and delay finality. CEX-hosted indices (DVOL, BVIV) are custodial black boxes — you cannot build an on-chain derivative on top of a number you can't verify. Solana is the only chain where a programmable, continuously-updated, composable volatility primitive is both technically and economically possible today.
 
@@ -45,13 +46,13 @@ Ethereum L1 is too slow and expensive for continuous oracle publication. L2s fra
 
 ## Who it's for
 
-| User | What pVIX gives them |
-|---|---|
-| **Active traders** | A glance-readable sentiment gauge. Time entries/exits by regime. Confirm or reject narrative calls ("is everyone actually bullish?"). |
-| **Funds & quants** | A citeable volatility benchmark for risk models, volatility-targeted strategies, and regime-aware position sizing. Free, reproducible, vendor-independent. |
-| **DeFi protocols** | An on-chain oracle to drive dynamic fees, LP incentives, liquidation buffers, or margin requirements. Any Solana program can CPI into the pVIX PDA. |
-| **Retail speculators** | A simple way to bet on crypto volatility itself via YES/NO binary-options markets — a primitive previously available only to options traders on sophisticated venues. |
-| **Researchers & media** | A transparent, on-chain-verifiable sentiment benchmark to cite in reports, dashboards, and commentary. |
+| User                    | What pVIX gives them                                                                                                                                                  |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Active traders**      | A glance-readable sentiment gauge. Time entries/exits by regime. Confirm or reject narrative calls ("is everyone actually bullish?").                                 |
+| **Funds & quants**      | A citeable volatility benchmark for risk models, volatility-targeted strategies, and regime-aware position sizing. Free, reproducible, vendor-independent.            |
+| **DeFi protocols**      | An on-chain oracle to drive dynamic fees, LP incentives, liquidation buffers, or margin requirements. Any Solana program can CPI into the pVIX PDA.                   |
+| **Retail speculators**  | A simple way to bet on crypto volatility itself via YES/NO binary-options markets — a primitive previously available only to options traders on sophisticated venues. |
+| **Researchers & media** | A transparent, on-chain-verifiable sentiment benchmark to cite in reports, dashboards, and commentary.                                                                |
 
 ---
 
@@ -75,14 +76,14 @@ pVIX_asset = 0.30·F1 + 0.20·F2 + 0.20·F3 + 0.20·F4 + 0.10·F5  (+ F6 volume 
 pVIX = Σ (pVIX_asset × OI_weight_asset)
 ```
 
-| Factor | Weight | What it captures |
-|---|---|---|
-| **F1 — Funding rate** | 30% | Directional leverage imbalance and trader desperation |
-| **F2 — OI acceleration** | 20% | Sudden positioning build-up or unwind |
-| **F3 — Basis divergence** | 20% | Perp-vs-spot spread stress |
-| **F4 — Liquidation pressure** | 20% | Forced unwinds and cascade risk |
-| **F5 — Realized volatility** | 10% | Annualized price variance (auto-adapts to poll interval) |
-| **F6 — Volume flow** | bonus | Capitulation / euphoria spike detection |
+| Factor                        | Weight | What it captures                                         |
+| ----------------------------- | ------ | -------------------------------------------------------- |
+| **F1 — Funding rate**         | 30%    | Directional leverage imbalance and trader desperation    |
+| **F2 — OI acceleration**      | 20%    | Sudden positioning build-up or unwind                    |
+| **F3 — Basis divergence**     | 20%    | Perp-vs-spot spread stress                               |
+| **F4 — Liquidation pressure** | 20%    | Forced unwinds and cascade risk                          |
+| **F5 — Realized volatility**  | 10%    | Annualized price variance (auto-adapts to poll interval) |
+| **F6 — Volume flow**          | bonus  | Capitulation / euphoria spike detection                  |
 
 Each factor is **percentile-ranked or z-scored against its own historical distribution**, so the index auto-calibrates to each asset's native volatility regime — no hand-tuned thresholds that go stale.
 
@@ -104,6 +105,43 @@ The same Anchor program lets anyone bet on pVIX directly:
 4. **Redeem** — winners burn their tokens for a pro-rata share: `amount × pool_after_fee / winning_supply`. Ties void and refund 1:1.
 
 YES/NO tokens are standard SPL mints, so they can be traded on any Solana DEX or integrated as collateral elsewhere — the market is a composable primitive, not a walled garden.
+
+#### From binary markets to a market-priced index (not implemented)
+
+The off-chain pVIX reading is a _statistical_ number — computed from perp data. But binary-options markets generate a second, complementary signal: a **market-priced expectation** of pVIX at a future date, set by everyone willing to put collateral behind their view.
+
+Because each YES token pays out 1 USDC if pVIX closes above the strike and 0 otherwise, the secondary-market price of a YES token is, by no-arbitrage, the **market-implied probability** that pVIX > strike at expiry:
+
+```
+price(YES @ strike K, expiry T) ≈ P( pVIX_T > K )
+```
+
+Running a ladder of markets at the same expiry but different strikes (e.g. K = 20, 30, 40, 50, 60, 70, 80) lets us read the full implied cumulative distribution of pVIX directly off-chain:
+
+```
+strike K:     20    30    40    50    60    70    80
+YES price:   0.92  0.78  0.55  0.34  0.18  0.08  0.03
+             └──────── market-implied CDF of pVIX_T ────────┘
+```
+
+From that CDF we can derive a single number — an **implied pVIX forward**, the market's expected value of pVIX at expiry:
+
+```
+pVIX_forward(T) = ∫ P(pVIX_T > K) dK   ≈ Σ (K_{i+1} − K_i) · YES_price(K_i)
+```
+
+Rolled across consecutive monthly expiries, this produces a **continuous market-priced pVIX curve** — exactly analogous to how traditional VIX derives its value from a strip of S&P 500 option strikes, and how the VIX futures curve itself is market-priced.
+
+That gives pVIX two readings side-by-side:
+
+| Index variant            | Source                               | Analogous to                                                 |
+| ------------------------ | ------------------------------------ | ------------------------------------------------------------ |
+| **pVIX (spot / oracle)** | 6-factor formula over live perp data | Realized/statistical volatility, VIX calculation methodology |
+| **pVIX forward**         | Strip of on-chain binary markets     | VIX futures, options-implied forward vol                     |
+
+Spread between the two = the **volatility risk premium**: how much traders are willing to pay to be long or short future volatility versus what the data currently shows. A tradeable, on-chain VRP is itself a new financial primitive — and the foundation for variance swaps, volatility perps, and regime-triggered structured products down the road.
+
+A single binary market is a bet. A strike ladder of binary markets is **a price discovery mechanism for an index that doesn't yet have a cash market.**
 
 ---
 
@@ -209,13 +247,13 @@ BTC, ETH, XRP, BNB, SOL — top 5 by market cap, all available on all three perp
 
 ## Regime thresholds
 
-| pVIX | Regime | Typical daily move | What traders do |
-|------|--------|--------------------|-----------------|
-| 0–25 | Low | ~1% | Sell vol, collect funding |
-| 25–45 | Moderate | ~1.5% | Balanced, monitor |
-| 45–65 | Elevated | ~2.5% | Reduce leverage |
-| 65–80 | High | ~3.5% | Defensive, preserve capital |
-| 80+ | Extreme | ~5%+ | Crisis — contrarian opportunity |
+| pVIX  | Regime   | Typical daily move | What traders do                 |
+| ----- | -------- | ------------------ | ------------------------------- |
+| 0–25  | Low      | ~1%                | Sell vol, collect funding       |
+| 25–45 | Moderate | ~1.5%              | Balanced, monitor               |
+| 45–65 | Elevated | ~2.5%              | Reduce leverage                 |
+| 65–80 | High     | ~3.5%              | Defensive, preserve capital     |
+| 80+   | Extreme  | ~5%+               | Crisis — contrarian opportunity |
 
 ---
 
