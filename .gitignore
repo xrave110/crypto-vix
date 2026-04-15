@@ -35,3 +35,4 @@ reanalyze.cjs
 .claude/settings.local.json
 # Nested git repo (installed skill with own .git)
 .claude/skills/excalidraw-diagram/
+.vercel
