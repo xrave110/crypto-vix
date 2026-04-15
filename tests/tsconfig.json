@@ -1,0 +1,12 @@
+{
+  "compilerOptions": {
+    "module": "commonjs",
+    "target": "es2020",
+    "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
+    "resolveJsonModule": true,
+    "types": ["mocha", "node"],
+    "typeRoots": ["../node_modules/@types"]
+  },
+  "include": ["./**/*.ts", "../target/types/**/*.ts"]
+}

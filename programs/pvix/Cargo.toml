@@ -1,0 +1,22 @@
+[package]
+name = "pvix"
+version = "0.1.0"
+description = "pVIX on-chain oracle + binary options market"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "pvix"
+
+[features]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+cpi = ["no-entrypoint"]
+default = []
+idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]
+test-utils = []
+
+[dependencies]
+anchor-lang = "0.32.1"
+anchor-spl = "0.32.1"

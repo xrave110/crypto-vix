@@ -1,37 +1,34 @@
-// Data collector service — polls Drift + CoinGecko, computes pVIX, stores to SQLite
+// Data collector service — polls 3 perp DEX sources + CoinGecko, computes pVIX, stores to SQLite
 // Usage:
-//   SOLANA_RPC_URL=https://... tsx src/collector.ts          # poll every 60s
-//   SOLANA_RPC_URL=https://... tsx src/collector.ts --once   # single run
-//   tsx src/collector.ts --demo                              # demo mode with mock data
+//   tsx src/collector.ts              # live mode, polls every 60s
+//   tsx src/collector.ts --once       # single live run
+//   tsx src/collector.ts --demo       # mock data, polls every 60s
+//   tsx src/collector.ts --demo --once
 
-import { createDriftConnection, fetchDriftSnapshots, disconnectDrift } from "./fetcher/drift-client.js";
-import { fetchPrices, pricesFromSnapshots } from "./fetcher/price-fetcher.js";
+import { HyperliquidSource } from "./fetcher/hyperliquid.js";
+import { AsterSource } from "./fetcher/aster.js";
+import { PacificaSource } from "./fetcher/pacifica.js";
+import { fetchSpotPrices, pricesFromSnapshots } from "./fetcher/coingecko.js";
 import { computePVIX } from "./engine/pvix-engine.js";
-import { TRACKED_MARKETS, type MarketSnapshot, type MarketSymbol } from "./engine/types.js";
+import { TRACKED_ASSETS, EMA_ALPHA, classifyRegime, type MarketSnapshot, type Asset, type PerpSource } from "./engine/types.js";
 import { getDb, closeDb } from "./db/schema.js";
-import { insertSnapshots, insertPrices, insertPvixResult, getSnapshots } from "./db/queries.js";
+import {
+  insertSnapshots, insertPrices, insertPvixResult, getSnapshotsByAsset,
+  getLatestSnapshotPerAssetSource, getPreviousSmoothedPvix,
+} from "./db/queries.js";
 
-const RPC_URL = process.env.SOLANA_RPC_URL;
-const POLL_INTERVAL = 60_000; // 60 seconds
-const HISTORY_WINDOW = 30 * 24 * 3600; // 30 days in seconds
+const POLL_INTERVAL = 60_000;
+const HISTORY_WINDOW = 30 * 24 * 3600; // 30 days
+
+const sources: PerpSource[] = [
+  new HyperliquidSource(),
+  new AsterSource(),
+  new PacificaSource(),
+];
 
 async function runCollection(mode: "live" | "demo") {
-  console.log(`[collector] Starting in ${mode} mode`);
+  console.log(`[collector] Starting in ${mode} mode with ${sources.length} sources: ${sources.map(s => s.name).join(", ")}`);
 
-  let driftClient: Awaited<ReturnType<typeof createDriftConnection>>["driftClient"] | null = null;
-
-  if (mode === "live") {
-    if (!RPC_URL) {
-      console.error("SOLANA_RPC_URL env var is required for live mode");
-      process.exit(1);
-    }
-    console.log("[collector] Connecting to Drift...");
-    const conn = await createDriftConnection(RPC_URL);
-    driftClient = conn.driftClient;
-    console.log("[collector] Connected to Drift");
-  }
-
-  // Ensure DB is initialized
   getDb();
 
   const tick = async () => {
@@ -39,10 +36,37 @@ async function runCollection(mode: "live" | "demo") {
     console.log(`[collector] Tick at ${new Date().toISOString()}`);
 
     try {
-      // 1. Fetch market snapshots
       let snapshots: MarketSnapshot[];
-      if (mode === "live" && driftClient) {
-        snapshots = await fetchDriftSnapshots(driftClient);
+
+      if (mode === "live") {
+        // Fetch all sources in parallel with SHARED timestamp so all snapshots group together
+        const results = await Promise.allSettled(sources.map((s) => s.fetchSnapshots(now)));
+        snapshots = [];
+        const succeeded = new Set<string>();
+        results.forEach((r, i) => {
+          if (r.status === "fulfilled") {
+            snapshots.push(...r.value);
+            succeeded.add(sources[i].name);
+          } else {
+            console.error(`[collector] source ${sources[i].name} failed:`, r.reason?.message ?? r.reason);
+          }
+        });
+
+        // Forward-fill missing sources from last known snapshots
+        // Prevents aggregate OI/volume dropping when one DEX times out
+        const failed = sources.filter((s) => !succeeded.has(s.name));
+        if (failed.length > 0) {
+          const lastKnown = getLatestSnapshotPerAssetSource();
+          for (const src of failed) {
+            const srcSnaps = lastKnown.filter((s) => s.source === src.name);
+            for (const last of srcSnaps) {
+              snapshots.push({ ...last, timestamp: now });
+            }
+            if (srcSnaps.length > 0) {
+              console.log(`[collector] forward-filled ${srcSnaps.length} snapshots for ${src.name}`);
+            }
+          }
+        }
       } else {
         snapshots = generateMockSnapshots(now);
       }
@@ -52,68 +76,81 @@ async function runCollection(mode: "live" | "demo") {
         return;
       }
 
-      // 2. Store snapshots
       insertSnapshots(snapshots);
 
-      // 3. Fetch and store prices
+      // Spot prices
       try {
-        const prices = mode === "live" ? await fetchPrices() : pricesFromSnapshots(snapshots);
+        const prices = mode === "live" ? await fetchSpotPrices() : pricesFromSnapshots(snapshots);
         insertPrices(prices, now);
       } catch (err) {
-        console.error("[collector] Price fetch failed, using oracle prices:", err);
+        console.error("[collector] CoinGecko fetch failed, using aggregated oracle prices:", (err as Error).message);
         insertPrices(pricesFromSnapshots(snapshots), now);
       }
 
-      // 4. Load historical data for pVIX computation
+      // Historical data for pVIX computation
       const fromTs = now - HISTORY_WINDOW;
-      const historicalMap = new Map<string, MarketSnapshot[]>();
-      for (const market of TRACKED_MARKETS) {
-        const hist = getSnapshots(market.symbol, fromTs, now);
-        historicalMap.set(market.symbol, hist);
+      const historyByAsset = new Map<Asset, MarketSnapshot[]>();
+      for (const asset of TRACKED_ASSETS) {
+        historyByAsset.set(asset, getSnapshotsByAsset(asset, fromTs, now));
       }
 
-      // 5. Compute pVIX
-      const result = computePVIX(snapshots, historicalMap);
+      const result = computePVIX(snapshots, historyByAsset);
 
-      // 6. Store pVIX result
+      // EMA smoothing: smoothed = α × raw + (1-α) × previous_smoothed
+      // First tick uses raw value as seed
+      const prevSmoothed = getPreviousSmoothedPvix();
+      const smoothedComposite = prevSmoothed === null
+        ? result.composite
+        : Math.round((EMA_ALPHA * result.composite + (1 - EMA_ALPHA) * prevSmoothed) * 100) / 100;
+      const smoothedRegime = classifyRegime(smoothedComposite);
+
       insertPvixResult(
         result.timestamp,
         result.composite,
-        result.regime,
-        result.markets.map((m) => ({
-          ...m,
-          oiWeight: (m as any).oiWeight ?? 0,
+        smoothedComposite,
+        smoothedRegime,
+        result.assets.map((a) => ({
+          asset: a.asset,
+          f1Funding: a.f1Funding,
+          f2OiAccel: a.f2OiAccel,
+          f3Basis: a.f3Basis,
+          f4Liquidation: a.f4Liquidation,
+          f5RealizedVol: a.f5RealizedVol,
+          f6Volume: a.f6Volume,
+          pvix: a.pvix,
+          oiWeight: (a as any).oiWeight ?? 0,
+          totalOiUsd: a.totalOiUsd,
+          warmup: a.warmup,
         })),
       );
 
+      const sourceSummary = sources.map((s) => {
+        const count = snapshots.filter((x) => x.source === s.name).length;
+        return `${s.name}=${count}`;
+      }).join(" ");
       console.log(
-        `[collector] pVIX=${result.composite.toFixed(1)} regime=${result.regime} markets=${result.markets.length}`,
+        `[collector] pVIX raw=${result.composite.toFixed(1)} smoothed=${smoothedComposite.toFixed(1)} regime=${smoothedRegime} | assets=${result.assets.length} snaps=${snapshots.length} (${sourceSummary})`,
       );
     } catch (err) {
       console.error("[collector] Tick failed:", err);
     }
   };
 
-  // Run once?
   const once = process.argv.includes("--once");
   await tick();
 
   if (!once) {
     console.log(`[collector] Polling every ${POLL_INTERVAL / 1000}s...`);
     const interval = setInterval(tick, POLL_INTERVAL);
-
-    const shutdown = async () => {
+    const shutdown = () => {
       console.log("[collector] Shutting down...");
       clearInterval(interval);
-      if (driftClient) await disconnectDrift(driftClient);
       closeDb();
       process.exit(0);
     };
-
     process.on("SIGINT", shutdown);
     process.on("SIGTERM", shutdown);
   } else {
-    if (driftClient) await disconnectDrift(driftClient);
     closeDb();
   }
 }
@@ -121,42 +158,45 @@ async function runCollection(mode: "live" | "demo") {
 // --- Mock data for demo mode ---
 
 function generateMockSnapshots(timestamp: number): MarketSnapshot[] {
-  const basePrices: Record<string, number> = {
-    "SOL-PERP": 185, "BTC-PERP": 88500, "ETH-PERP": 2050, "APT-PERP": 8.2,
-    "BONK-PERP": 0.000019, "1MPEPE-PERP": 8.5, "DOGE-PERP": 0.175, "BNB-PERP": 610,
-    "SUI-PERP": 3.65, "WIF-PERP": 0.55, "JTO-PERP": 2.8, "AVAX-PERP": 22,
-    "LINK-PERP": 14.5, "JUP-PERP": 0.52, "RNDR-PERP": 5.2, "TIA-PERP": 3.8,
+  const basePrices: Record<Asset, number> = {
+    BTC: 71000, ETH: 2200, XRP: 1.33, BNB: 595, SOL: 82,
   };
-  const baseOi: Record<string, number> = {
-    "SOL-PERP": 320e6, "BTC-PERP": 450e6, "ETH-PERP": 280e6, "APT-PERP": 15e6,
-    "BONK-PERP": 25e6, "1MPEPE-PERP": 18e6, "DOGE-PERP": 45e6, "BNB-PERP": 35e6,
-    "SUI-PERP": 40e6, "WIF-PERP": 30e6, "JTO-PERP": 12e6, "AVAX-PERP": 20e6,
-    "LINK-PERP": 25e6, "JUP-PERP": 35e6, "RNDR-PERP": 15e6, "TIA-PERP": 18e6,
+  // Relative OI sizes per source (reflecting real-world distribution)
+  const sourceWeights: Record<string, number> = {
+    hyperliquid: 1.0,
+    aster: 0.25,
+    pacifica: 0.05,
+  };
+  const baseOiPerAsset: Record<Asset, number> = {
+    BTC: 1500e6, ETH: 800e6, XRP: 60e6, BNB: 15e6, SOL: 250e6,
   };
 
-  return TRACKED_MARKETS.map((m) => {
-    const bp = basePrices[m.symbol] ?? 10;
-    const noise = 1 + (Math.random() - 0.5) * 0.04;
-    const price = bp * noise;
-    const markNoise = 1 + (Math.random() - 0.5) * 0.002;
-    const oi = (baseOi[m.symbol] ?? 10e6) * (1 + (Math.random() - 0.5) * 0.1);
-    return {
-      symbol: m.symbol as MarketSymbol,
-      timestamp,
-      oraclePrice: price,
-      markPrice: price * markNoise,
-      fundingRate: (Math.random() - 0.3) * 40, // -12% to +28% annualized
-      openInterestUsd: oi,
-      volume24hUsd: oi * (0.3 + Math.random() * 0.7),
-      totalLiquidationFee: Math.random() * 500_000,
-      baseAssetAmountLong: oi / price * 0.55,
-      baseAssetAmountShort: oi / price * 0.45,
-    };
-  });
+  const snaps: MarketSnapshot[] = [];
+  for (const asset of TRACKED_ASSETS) {
+    const bp = basePrices[asset];
+    for (const src of sources) {
+      const srcW = sourceWeights[src.name] ?? 0.1;
+      const noise = 1 + (Math.random() - 0.5) * 0.03;
+      const price = bp * noise;
+      const oi = baseOiPerAsset[asset] * srcW * (1 + (Math.random() - 0.5) * 0.15);
+      snaps.push({
+        asset,
+        source: src.name,
+        timestamp,
+        oraclePrice: price,
+        markPrice: price * (1 + (Math.random() - 0.5) * 0.002),
+        fundingRate: (Math.random() - 0.4) * 30,
+        openInterestUsd: oi,
+        volume24hUsd: oi * (0.3 + Math.random() * 0.8),
+        totalLiquidationFee: Math.random() * 250_000,
+      });
+    }
+  }
+  return snaps;
 }
 
-// --- Entry point ---
-const mode = process.argv.includes("--demo") || !RPC_URL ? "demo" : "live";
+// --- Entry ---
+const mode = process.argv.includes("--demo") ? "demo" : "live";
 runCollection(mode).catch((err) => {
   console.error("Fatal:", err);
   process.exit(1);

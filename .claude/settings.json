@@ -1,0 +1,38 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Read|Edit|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "INPUT=$(cat); TOOL=$(echo \"$INPUT\" | jq -r '.tool_name'); SECRET_PATTERN='(id\\.json|keypair\\.json|\\.env$|\\.env\\.|\\.key$|\\.pem$|\\.secret|credentials)'; if [ \"$TOOL\" = 'Read' ] || [ \"$TOOL\" = 'Edit' ]; then FILE=$(echo \"$INPUT\" | jq -r '.tool_input.file_path // empty'); if echo \"$FILE\" | grep -qEi \"$SECRET_PATTERN\"; then echo \"{\\\"decision\\\":\\\"block\\\",\\\"reason\\\":\\\"Blocked: secret/sensitive file\\\"}\"; exit 0; fi; elif [ \"$TOOL\" = 'Bash' ]; then CMD=$(echo \"$INPUT\" | jq -r '.tool_input.command // empty'); if echo \"$CMD\" | grep -qEi \"$SECRET_PATTERN\"; then echo \"{\\\"decision\\\":\\\"block\\\",\\\"reason\\\":\\\"Blocked: command references a secret file\\\"}\"; exit 0; fi; fi",
+            "timeout": 5,
+            "statusMessage": "Checking for secret files..."
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "if": "Bash(anchor deploy:*)",
+            "command": "echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":\"DEPLOYMENT DETECTED: anchor deploy just ran. You MUST now update DEPLOYMENT.md with the new program ID, deploy tx signature, explorer link, and mark old vault instances as stale. Parse the deploy output above for these values.\"}}'",
+            "timeout": 5,
+            "statusMessage": "Checking for deployment..."
+          },
+          {
+            "type": "command",
+            "if": "Bash(bash scripts/deploy:*)",
+            "command": "echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":\"DEPLOYMENT DETECTED: deploy script just ran. You MUST now update DEPLOYMENT.md with the new program ID, deploy tx signature, explorer link, and mark old vault instances as stale. Parse the deploy output above for these values.\"}}'",
+            "timeout": 5,
+            "statusMessage": "Checking for deployment..."
+          }
+        ]
+      }
+    ]
+  }
+}

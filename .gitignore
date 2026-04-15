@@ -1,4 +1,37 @@
 node_modules/
 dist/
 data/*.db
+data/*.db-wal
+data/*.db-shm
 .env
+.env.local
+.env.*.local
+
+# Solana / Anchor secrets
+*.keypair.json
+*-keypair.json
+id.json
+wallet.json
+keypair.json
+.anchor/
+target/
+.solana/
+solana-keygen-*.json
+
+# Editor / OS
+.DS_Store
+.vscode/
+.idea/
+*.log
+
+# Local one-off analysis / debug scripts (read local DB, not product code)
+check-ts.js
+reanalyze.cjs
+
+# Local binaries / downloads
+*.deb
+
+# Claude Code local overrides (project settings/skills are committed)
+.claude/settings.local.json
+# Nested git repo (installed skill with own .git)
+.claude/skills/excalidraw-diagram/
