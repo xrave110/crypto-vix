@@ -1,94 +1,233 @@
-# pVIX — Perp-Based Crypto Volatility Index
+# pVIX — The Fear Index for Crypto
 
-A VIX-like fear gauge for crypto, computed entirely from on-chain perpetual futures data on Solana (Drift Protocol). No options market needed.
+> **A real-time volatility and fear gauge for crypto, computed from on-chain perpetual futures and published as a Solana oracle. Tradeable as binary-options markets.**
 
-## What is pVIX?
+**🟢 Live app:** <https://vix-pi.vercel.app/>
 
-The VIX measures stock market fear by looking at S&P 500 option prices. Crypto doesn't have deep enough on-chain options markets to do the same — but it has massive perp DEX liquidity. pVIX extracts the same "fear signal" from perp data:
+---
 
-| Signal | What it measures | VIX equivalent |
-|--------|-----------------|----------------|
-| **Funding rate intensity** | Cost of leveraged positioning | Option premium level |
-| **OI acceleration** | New leveraged money piling in | Options open interest |
-| **Basis stress** | Perp vs spot divergence | Put/call skew |
-| **Liquidation spike** | Forced position closures | *(unique to crypto)* |
-| **Realized volatility** | Backward-looking price moves | Historical vol |
+## The financial problem pVIX solves
 
-## The Formula
+Traditional finance has the **VIX** — a single number that tells everyone, from retail traders to hedge funds to CNBC anchors, how scared the market is. It's derived from S&P 500 options and it's the single most-referenced sentiment indicator in the world.
+
+**Crypto has nothing equivalent.** Its options markets are thin, fragmented across venues like Deribit, and unrepresentative of the wider market. There's no agreed-upon, transparent, always-on way to answer a basic question:
+
+> *"How scared is the crypto market right now?"*
+
+Without a fear index, crypto is missing the entire stack of instruments that sit on top of one:
+- No volatility benchmark for risk models
+- No regime-aware hedging signals for funds
+- No retail-accessible way to bet on volatility itself
+- No programmable sentiment primitive for DeFi protocols
+
+**pVIX fills that gap** by sourcing volatility from where crypto's real price discovery happens: perpetual futures. Perps carry hundreds of billions in open interest — orders of magnitude more depth than crypto options — and their funding rates, basis divergences, and liquidations are the most direct measurements of trader stress that exist on-chain.
+
+One number. Five regimes. 24/7 on-chain.
+
+- **0–25** calm · **25–45** moderate · **45–65** elevated · **65–80** high fear · **80+** extreme capitulation/euphoria
+
+---
+
+## Why this belongs on Solana
+
+pVIX isn't a Solana app because Solana is trendy — it's on Solana because the instrument itself requires what only Solana can deliver at this price point:
+
+| Requirement | Why pVIX needs it | Why Solana |
+|---|---|---|
+| **Frequent oracle updates** | A fear index loses meaning if it lags the market. pVIX pushes hourly now, and must eventually go sub-minute. | Sub-second block times and ~$0.00025 tx fees make continuous publication economically viable. Ethereum L1 would cost dollars per push. |
+| **Composability for derivatives** | The value of a volatility index is the stack of products built on it — options, vaults, swaps. | Anchor's account model and SPL tokens make building YES/NO markets on top of a PDA oracle a single-program design. |
+| **Retail-grade UX** | Binary options are a retail product. Users won't wait 12 seconds and pay $8 to place a bet. | Wallet-adapter + fast finality = the bet feels like using a web app, not signing a mortgage. |
+| **Deepest Solana-native perp liquidity ecosystem** | pVIX aggregates Hyperliquid, Aster, and **Pacifica** (Solana's top perp DEX). Solana hosts one of the three primary data sources natively. | After the Drift Protocol April 2026 exploit, Pacifica became the definitive on-chain Solana perps venue — and it's natively readable. |
+
+Ethereum L1 is too slow and expensive for continuous oracle publication. L2s fragment liquidity and delay finality. CEX-hosted indices (DVOL, BVIV) are custodial black boxes — you cannot build an on-chain derivative on top of a number you can't verify. Solana is the only chain where a programmable, continuously-updated, composable volatility primitive is both technically and economically possible today.
+
+---
+
+## Who it's for
+
+| User | What pVIX gives them |
+|---|---|
+| **Active traders** | A glance-readable sentiment gauge. Time entries/exits by regime. Confirm or reject narrative calls ("is everyone actually bullish?"). |
+| **Funds & quants** | A citeable volatility benchmark for risk models, volatility-targeted strategies, and regime-aware position sizing. Free, reproducible, vendor-independent. |
+| **DeFi protocols** | An on-chain oracle to drive dynamic fees, LP incentives, liquidation buffers, or margin requirements. Any Solana program can CPI into the pVIX PDA. |
+| **Retail speculators** | A simple way to bet on crypto volatility itself via YES/NO binary-options markets — a primitive previously available only to options traders on sophisticated venues. |
+| **Researchers & media** | A transparent, on-chain-verifiable sentiment benchmark to cite in reports, dashboards, and commentary. |
+
+---
+
+## How it works
+
+### Data → index (off-chain)
+
+Every 60 seconds, a collector polls three independent perp DEXes in parallel and aggregates their data for the top-5 crypto assets by market cap:
+
+**Assets:** BTC · ETH · XRP · BNB · SOL
+**Sources:** Hyperliquid (own L1) · Aster (BNB Chain / multi-chain) · **Pacifica (Solana)**
+**Spot reference:** CoinGecko
+
+Per-asset snapshots from each venue are collapsed into a virtual aggregate snapshot using **open-interest-weighted averaging** — the market's real money decides what matters. If one venue is down, the other two still produce a valid reading (per-source failures tolerated via `Promise.allSettled`).
+
+### The six-factor model
 
 ```
-pVIX_asset = 0.30 × F1_funding + 0.20 × F2_oiAccel + 0.20 × F3_basis + 0.20 × F4_liquidation + 0.10 × F5_realizedVol
+pVIX_asset = 0.30·F1 + 0.20·F2 + 0.20·F3 + 0.20·F4 + 0.10·F5  (+ F6 volume spike)
 
-pVIX_composite = Σ (pVIX_asset_i × OI_weight_i)   (across 16 perp markets)
+pVIX = Σ (pVIX_asset × OI_weight_asset)
 ```
 
-Each factor is normalized to 0-100 using rolling 30-day z-scores and percentile ranks. The composite is weighted by each asset's share of total open interest (BTC and ETH dominate).
+| Factor | Weight | What it captures |
+|---|---|---|
+| **F1 — Funding rate** | 30% | Directional leverage imbalance and trader desperation |
+| **F2 — OI acceleration** | 20% | Sudden positioning build-up or unwind |
+| **F3 — Basis divergence** | 20% | Perp-vs-spot spread stress |
+| **F4 — Liquidation pressure** | 20% | Forced unwinds and cascade risk |
+| **F5 — Realized volatility** | 10% | Annualized price variance (auto-adapts to poll interval) |
+| **F6 — Volume flow** | bonus | Capitulation / euphoria spike detection |
 
-## Tracked Markets
+Each factor is **percentile-ranked or z-scored against its own historical distribution**, so the index auto-calibrates to each asset's native volatility regime — no hand-tuned thresholds that go stale.
 
-SOL, BTC, ETH, APT, BONK, PEPE, DOGE, BNB, SUI, WIF, JTO, AVAX, LINK, JUP, RNDR, TIA
+### Publication → on-chain (Solana · Anchor)
 
-## Regimes
+A separate off-chain **pusher** service writes SQLite → Solana via CPI every hour:
 
-| pVIX | Regime | Daily move | Strategy |
-|------|--------|-----------|----------|
-| 0-25 | Low | ~1% | Sell vol, collect funding, IL-free LP |
-| 25-45 | Moderate | ~1.5% | Balanced, monitor for shifts |
-| 45-65 | Elevated | ~2.5% | Reduce leverage, increase PT allocation |
-| 65-80 | High | ~3.5% | Defensive, capital preservation |
-| 80+ | Extreme | ~5%+ | Crisis — contrarian opportunity |
+- `OracleState` PDA (`seeds=["oracle"]`) holds `current_pvix: u16` (bps, value × 100), `regime: u8`, `last_updated`, `fee_bps`, `collateral_mint`, `treasury`
+- Rate-limited (55-min cooldown), staleness-checked
+- Any Solana program can read it via standard account deserialization
 
-## Quick Start
+### Binary-options markets (on-chain financial mechanics)
+
+The same Anchor program lets anyone bet on pVIX directly:
+
+1. **Create market** — admin specifies a strike ("will pVIX be above 50 on May 15?") and a 30-day expiry.
+2. **Place bet** — users mint YES or NO SPL tokens at 1:1 against USDC collateral. Two PDA-authority mints per market, program-owned USDC vault.
+3. **Settle** — permissionless after expiry. Requires oracle freshness (`last_updated ≥ expiry − 2h`). Fee skimmed to treasury; winning pool frozen into `pool_after_fee`.
+4. **Redeem** — winners burn their tokens for a pro-rata share: `amount × pool_after_fee / winning_supply`. Ties void and refund 1:1.
+
+YES/NO tokens are standard SPL mints, so they can be traded on any Solana DEX or integrated as collateral elsewhere — the market is a composable primitive, not a walled garden.
+
+---
+
+## Live application
+
+**Dashboard & markets:** <https://vix-pi.vercel.app/>
+
+- Real-time pVIX composite chart with regime coloring
+- Per-asset factor breakdown with source-level drill-down
+- Active binary-options markets with live YES/NO pricing
+- Wallet-adapter integration for betting directly from the UI
+
+---
+
+## Running locally
+
+Full stack runs in three terminals, all against public free endpoints — **no API keys required**.
 
 ```bash
-# Install
 npm install
-
-# Demo mode (no RPC needed — uses realistic simulated data)
-npm run demo             # trending market
-npm run demo:calm        # calm market
-npm run demo:volatile    # volatile market
-npm run demo:crisis      # crisis / liquidation cascade
-
-# JSON output (pipe to other tools)
-npm run demo:json
-
-# Live mode (requires Solana RPC)
-SOLANA_RPC_URL=https://your-rpc.com npx ts-node src/index.ts
-
-# Live polling every 60 seconds
-SOLANA_RPC_URL=https://your-rpc.com npx ts-node src/index.ts --interval 60
+npm run collect                # polls 3 perp DEXes + CoinGecko every 60s
+npm run api                    # Fastify API on :3099
+npm run dev:dashboard          # React dashboard on :5173
 ```
+
+### On-chain devnet flow
+
+```bash
+solana airdrop 2 --url devnet
+npm run anchor:build           # production features
+anchor deploy --provider.cluster devnet
+# copy program id from `anchor keys list` → .env PVIX_PROGRAM_ID
+npm run e2e:devnet             # init → bet → settle → redeem
+npm run push                   # hourly SQLite → oracle
+```
+
+Devnet USDC collateral mint: `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU`.
+
+---
 
 ## Architecture
 
 ```
-src/
-├── types.ts          # Market data types, tracked markets, component definitions
-├── historical.ts     # Rolling 30-day window with z-score, percentile, realized vol
-├── pvix-engine.ts    # Core formula: 5 factors → per-asset pVIX → OI-weighted composite
-├── drift-fetcher.ts  # Reads Drift perp market accounts on-chain via SDK
-├── mock-data.ts      # Realistic mock data across 4 market regimes
-├── display.ts        # Terminal dashboard with ANSI colors and strategy signals
-└── index.ts          # CLI entry point: demo mode + live Drift polling
+┌──────────────┐  ┌──────────────┐  ┌──────────────┐
+│ Hyperliquid  │  │    Aster     │  │   Pacifica   │
+│   (own L1)   │  │  (BNB Chain) │  │   (Solana)   │
+└──────┬───────┘  └──────┬───────┘  └──────┬───────┘
+       └──────────┬──────┴──────────┬──────┘
+                  ▼                 ▼
+         ┌─────────────────────────────────┐
+         │  Collector (Node.js, 60s poll)  │
+         │  Promise.allSettled → tolerant  │
+         └────────────────┬────────────────┘
+                          ▼
+         ┌─────────────────────────────────┐
+         │   6-Factor Engine + SQLite      │
+         │   OI-weighted, percentile-calib │
+         └──────┬────────────────┬─────────┘
+                │                │
+                ▼                ▼
+       ┌────────────────┐  ┌──────────────────┐
+       │ Fastify REST   │  │ Solana Pusher    │
+       │ + React UI     │  │ (hourly CPI)     │
+       └────────────────┘  └────────┬─────────┘
+                                    ▼
+                          ┌────────────────────┐
+                          │ pVIX Oracle (PDA)  │
+                          │ + Binary Markets   │
+                          │ (YES/NO SPL tokens)│
+                          └────────────────────┘
 ```
 
-## Data Sources
+## Repository layout
 
-All data comes from Drift Protocol on-chain accounts:
+```
+src/
+├── engine/          # 6-factor engine, OI-weighted aggregation
+├── fetcher/         # hyperliquid.ts · aster.ts · pacifica.ts · coingecko.ts
+├── db/              # SQLite schema + queries (better-sqlite3, WAL)
+├── api/             # Fastify REST server
+├── dashboard/       # React + Vite + lightweight-charts + wallet-adapter
+├── onchain/         # pusher.ts (hourly push) · keeper.ts · client.ts
+└── collector.ts     # 60s poll loop
 
-- `PerpMarketAccount.amm.lastFundingRate` → F1 funding intensity
-- `PerpMarketAccount.amm.baseAssetAmountLong/Short` → F2 OI acceleration
-- `PerpMarketAccount.amm.lastMarkPriceTwap` vs oracle → F3 basis stress
-- `PerpMarketAccount.amm.totalLiquidationFee` → F4 liquidation spike
-- Oracle price time series → F5 realized volatility
+programs/pvix/       # Anchor program: oracle + markets + betting
+scripts/             # e2e-devnet.ts · verify-push.ts · create-monthly-market.ts
+tests/               # 15-test Anchor suite (phases 2–6)
+docs/                # PRODUCT_OVERVIEW.md + architecture diagrams
+```
 
-## Next Steps
+## Key design decisions
 
-1. **Solana program**: Port the computation to an Anchor program that writes pVIX to a PDA
-2. **pVIX-PERP**: Propose a pVIX perp market on Drift using the PDA as oracle
-3. **FEAR vault**: Vault token that holds long pVIX perp positions for retail users
-4. **Backtesting**: Correlate pVIX against DVOL and historical drawdown events
+- **No axios** — native `fetch` everywhere (Node 20+). axios was compromised in a March 2026 supply-chain attack.
+- **Drift removed** — the April 2026 $285M North-Korean exploit made its metrics unreliable. Replaced with Pacifica.
+- **Multi-source aggregation from day one** — single-venue indices are brittle.
+- **Auto-calibrating statistics** — percentile ranks and z-scores mean the index works in any regime, any era, without hand-tuning.
+- **Rate-limited, staleness-checked oracle** — 55-min cooldown on updates; settlement requires fresh readings within 2h of expiry.
+- **Per-source failure tolerance** — if Aster is down, Hyperliquid + Pacifica still produce a valid pVIX.
+
+## Tracked assets
+
+BTC, ETH, XRP, BNB, SOL — top 5 by market cap, all available on all three perp DEX sources.
+
+## Regime thresholds
+
+| pVIX | Regime | Typical daily move | What traders do |
+|------|--------|--------------------|-----------------|
+| 0–25 | Low | ~1% | Sell vol, collect funding |
+| 25–45 | Moderate | ~1.5% | Balanced, monitor |
+| 45–65 | Elevated | ~2.5% | Reduce leverage |
+| 65–80 | High | ~3.5% | Defensive, preserve capital |
+| 80+ | Extreme | ~5%+ | Crisis — contrarian opportunity |
+
+---
+
+## The vision
+
+> Every mature financial market eventually gets a fear index. For equities, it's VIX. For bonds, MOVE. For FX, CVIX. For crypto, it's **pVIX**.
+
+pVIX is the foundation for an entire volatility derivatives stack on Solana. Binary options today. Variance swaps, volatility perps, regime-triggered vaults, and structured products tomorrow.
+
+**One number. Every asset. Every venue. On-chain.**
+
+See [docs/PRODUCT_OVERVIEW.md](docs/PRODUCT_OVERVIEW.md) for the long-form product narrative.
 
 ## License
 
