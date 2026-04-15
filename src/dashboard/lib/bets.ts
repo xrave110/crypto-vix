@@ -28,20 +28,20 @@ export interface PositionRow {
 }
 
 export async function fetchMarkets(): Promise<OnchainMarket[]> {
-  const res = await fetch(`${API_URL}/api/bets/markets`);
+  const res = await fetch(`${API_URL}/api/bets/markets`, { headers: { "ngrok-skip-browser-warning": "true" } });
   if (!res.ok) throw new Error(`GET /api/bets/markets failed: ${res.status}`);
   const body = await res.json();
   return body.markets ?? [];
 }
 
 export async function fetchMarket(id: string): Promise<OnchainMarket> {
-  const res = await fetch(`${API_URL}/api/bets/markets/${id}`);
+  const res = await fetch(`${API_URL}/api/bets/markets/${id}`, { headers: { "ngrok-skip-browser-warning": "true" } });
   if (!res.ok) throw new Error(`GET /api/bets/markets/${id} failed: ${res.status}`);
   return res.json();
 }
 
 export async function fetchPositions(wallet: string): Promise<PositionRow[]> {
-  const res = await fetch(`${API_URL}/api/bets/positions/${wallet}`);
+  const res = await fetch(`${API_URL}/api/bets/positions/${wallet}`, { headers: { "ngrok-skip-browser-warning": "true" } });
   if (!res.ok) throw new Error(`GET positions failed: ${res.status}`);
   const body = await res.json();
   return body.positions ?? [];

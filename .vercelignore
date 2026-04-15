@@ -1,0 +1,12 @@
+.anchor
+target/debug
+target/release
+target/deploy
+target/types
+data
+programs
+tests
+scripts
+.env
+*.so
+node_modules

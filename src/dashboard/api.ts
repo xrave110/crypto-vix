@@ -65,7 +65,10 @@ export interface WeightedHistoryPoint {
 }
 
 async function fetchJson<T>(path: string): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, { signal: AbortSignal.timeout(10_000) });
+  const res = await fetch(`${BASE}${path}`, {
+    signal: AbortSignal.timeout(10_000),
+    headers: { "ngrok-skip-browser-warning": "true" },
+  });
   if (!res.ok) throw new Error(`API ${res.status}: ${res.statusText}`);
   return res.json();
 }
