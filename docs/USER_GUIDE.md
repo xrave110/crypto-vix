@@ -5,10 +5,10 @@ A walkthrough of the live dashboard at <https://vix-pi.vercel.app/>, based on re
 ## Before you start
 
 - **Wallet:** a Solana wallet extension (Phantom, Solflare, Backpack) set to **Devnet**.
-- **Devnet USDC:** the betting collateral. Mint: `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU`.
 - **Devnet SOL:** a small amount (≈0.05 SOL) for transaction fees. Get it from `solana airdrop 2 --url devnet` or <https://faucet.solana.com/>.
+- **Devnet USDC:** the betting collateral, mint `Ew5hVtMEFnSZVshEeCFUBagi1afuNz43LcnkvVxAfDYL`. **You don't need to source this yourself** — the app has a built-in faucet on the Markets page that hands out 1 USDC per wallet per hour (see section 2).
 
-Everything below works without a wallet in read-only mode; connecting is only required to place bets or view your portfolio.
+Everything below works without a wallet in read-only mode; connecting is only required to place bets, claim from the faucet, or view your portfolio.
 
 ---
 
@@ -44,6 +44,29 @@ URL: <https://vix-pi.vercel.app/>
 URL: <https://vix-pi.vercel.app/markets>
 
 ![Markets list](screenshots/02-markets.png)
+
+### Devnet USDC faucet (top of the page)
+
+Above the market cards there's a **Devnet faucet** strip that hands out 1 USDC per wallet per hour. It's a real on-chain instruction (`claim_faucet`) against a program-owned vault — no off-chain drip, no centralized dispenser.
+
+**How to use it:**
+
+1. Connect a wallet (**Select Wallet** top-right).
+2. The strip shows: `1.00 USDC per claim · vault <X> USDC · <N> claims by you`.
+3. Click **Claim 1 USDC** → sign the transaction in your wallet.
+4. Within a few seconds the tx confirms and 1 USDC lands in your wallet's ATA.
+5. The button switches to `Next claim in 59m 58s` — the cooldown clock runs locally and refreshes when it hits zero.
+
+**Mechanics:**
+
+- Each wallet gets a per-claim PDA (`seeds = ["claim", <your_pubkey>]`) tracking `last_claim` and `claim_count`.
+- Claims within the 1-hour cooldown are rejected on-chain with `FaucetCooldownActive`.
+- If the vault runs dry (no more USDC), the button shows **Vault empty** — the program rejects with `FaucetEmpty` until an admin tops it up.
+- The USDC you receive is the exact same mint the markets accept (`Ew5hVtMEFnSZ…`), so you can go straight from claiming to betting.
+
+**Typical first-time flow:** open <https://vix-pi.vercel.app/markets> → connect wallet → airdrop ~0.05 devnet SOL for fees → click **Claim 1 USDC** → open any market → bet it.
+
+### Market cards
 
 Each card represents one on-chain binary-options market on a pVIX strike.
 
@@ -138,7 +161,9 @@ Formula: `payout = your_tokens × pool_after_fee / winning_supply`.
 |---|---|
 | `Select Wallet` does nothing | Make sure a Solana wallet extension is installed and unlocked. |
 | Wallet connects but all balances are 0 | Switch your wallet network to **Devnet**. |
-| "Insufficient funds" when placing a bet | You need devnet USDC + a small amount of devnet SOL for gas. Airdrop SOL, then swap or mint test USDC. |
+| "Insufficient funds" when placing a bet | You need devnet USDC + a small amount of devnet SOL for gas. Airdrop SOL, then use the **Devnet faucet** button on the Markets page to claim 1 USDC. |
+| Faucet button shows `Next claim in …` | You already claimed within the last hour. Wait for the countdown or use a second wallet. |
+| Faucet button shows `Vault empty` | The faucet vault needs to be re-funded by the admin. The vault holds a finite balance; claims drain it 1 USDC at a time. |
 | Transaction fails with `TooSoonToUpdate` | That's the oracle rate-limit (55-min cooldown); it's harmless and doesn't affect betting. |
 | Portfolio empty after confirming a bet | Give it ~10 seconds — the API polls on an interval. Refresh if needed. |
 | Market shows `live` past its expiry | Settlement is permissionless but not instant — it triggers once any transaction (keeper or otherwise) calls `settle_market`. Your position is safe. |
@@ -171,6 +196,7 @@ Use these as a reference: if you place a bet yourself, your tx will look structu
 
 - **Live app:** <https://vix-pi.vercel.app/>
 - **Devnet program id:** `926UrWpsTXN4pRxkvVh9x6MZ4EUpFrjoR6DBW4KjrEmz`
-- **Devnet USDC mint:** `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU`
+- **Devnet USDC mint (used by markets + faucet):** `Ew5hVtMEFnSZVshEeCFUBagi1afuNz43LcnkvVxAfDYL` (custom test-USDC, 6 decimals)
+- **Faucet:** 1 USDC per wallet per hour, dispensed by the program via the `claim_faucet` instruction.
 - **Explorer:** <https://explorer.solana.com/address/926UrWpsTXN4pRxkvVh9x6MZ4EUpFrjoR6DBW4KjrEmz?cluster=devnet>
 - **Product overview:** [PRODUCT_OVERVIEW.md](PRODUCT_OVERVIEW.md)

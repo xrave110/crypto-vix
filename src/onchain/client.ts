@@ -49,6 +49,21 @@ export function marketPdas(programId: PublicKey, marketId: number | bigint) {
   return { market, yesMint, noMint, vault };
 }
 
+export function faucetPda(programId: PublicKey): PublicKey {
+  return PublicKey.findProgramAddressSync([Buffer.from("faucet")], programId)[0];
+}
+
+export function faucetVaultPda(programId: PublicKey): PublicKey {
+  return PublicKey.findProgramAddressSync([Buffer.from("faucet_vault")], programId)[0];
+}
+
+export function claimRecordPda(programId: PublicKey, claimer: PublicKey): PublicKey {
+  return PublicKey.findProgramAddressSync(
+    [Buffer.from("claim"), claimer.toBuffer()],
+    programId,
+  )[0];
+}
+
 export interface KeeperConfig {
   rpcUrl: string;
   programId: PublicKey;

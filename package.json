@@ -21,6 +21,7 @@
     "keep:once": "tsx -r dotenv/config src/onchain/keeper.ts --once",
     "e2e:devnet": "tsx -r dotenv/config scripts/e2e-devnet.ts",
     "create-market": "tsx -r dotenv/config scripts/create-monthly-market.ts",
+    "init-faucet": "tsx -r dotenv/config scripts/init-faucet.ts",
     "anchor:build": "anchor build",
     "anchor:test": "anchor build -- --features test-utils && anchor test --skip-build",
     "anchor:deploy": "anchor deploy"

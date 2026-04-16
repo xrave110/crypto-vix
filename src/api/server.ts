@@ -16,6 +16,14 @@ const PORT = parseInt(process.env.PORT ?? "3099", 10);
 const app = Fastify({ logger: true });
 await app.register(cors, { origin: true });
 
+// Cache-Control for GETs — matches collector's 60s tick
+app.addHook("onSend", async (req, reply, payload) => {
+  if (req.method === "GET" && !reply.getHeader("cache-control")) {
+    reply.header("cache-control", "public, max-age=30, stale-while-revalidate=30");
+  }
+  return payload;
+});
+
 getDb();
 
 app.get("/api/pvix", async () => {
@@ -251,6 +259,72 @@ app.get<{ Params: { wallet: string } }>("/api/bets/positions/:wallet", async (re
       });
     }
     return { positions };
+  } catch (e: any) {
+    reply.code(503);
+    return { error: e?.message ?? String(e) };
+  }
+});
+
+// ---------- Faucet endpoints ----------
+async function readFaucetState() {
+  const { getReadonlyProgram, faucetPda, faucetVaultPda } = await import("../onchain/client.js");
+  const program = getReadonlyProgram();
+  const faucet = faucetPda(program.programId);
+  const vault = faucetVaultPda(program.programId);
+  const [faucetAcc, vaultInfo] = await Promise.all([
+    (program.account as any).faucetState.fetchNullable(faucet),
+    program.provider.connection.getTokenAccountBalance(vault).catch(() => null),
+  ]);
+  return { program, faucet, vault, faucetAcc, vaultInfo };
+}
+
+app.get("/api/faucet/state", async (_req, reply) => {
+  try {
+    const { faucetAcc, vaultInfo } = await readFaucetState();
+    if (!faucetAcc) {
+      reply.code(404);
+      return { error: "faucet not initialized" };
+    }
+    return {
+      authority: faucetAcc.authority.toBase58(),
+      collateralMint: faucetAcc.collateralMint.toBase58(),
+      vault: faucetAcc.vault.toBase58(),
+      dripAmount: Number(faucetAcc.dripAmount),
+      cooldownSecs: Number(faucetAcc.cooldownSecs),
+      totalClaims: Number(faucetAcc.totalClaims),
+      vaultBalance: vaultInfo ? Number(vaultInfo.value.amount) : 0,
+    };
+  } catch (e: any) {
+    reply.code(503);
+    return { error: e?.message ?? String(e) };
+  }
+});
+
+app.get<{ Params: { wallet: string } }>("/api/faucet/claim/:wallet", async (req, reply) => {
+  try {
+    const { PublicKey } = await import("@solana/web3.js");
+    const { getReadonlyProgram, claimRecordPda } = await import("../onchain/client.js");
+    const program = getReadonlyProgram();
+    const claimer = new PublicKey(req.params.wallet);
+    const claimPda = claimRecordPda(program.programId, claimer);
+    const rec = await (program.account as any).claimRecord.fetchNullable(claimPda);
+    const { faucetAcc } = await readFaucetState();
+    if (!faucetAcc) {
+      reply.code(404);
+      return { error: "faucet not initialized" };
+    }
+    const lastClaim = rec ? Number(rec.lastClaim) : 0;
+    const cooldown = Number(faucetAcc.cooldownSecs);
+    const now = Math.floor(Date.now() / 1000);
+    const nextClaimAt = lastClaim === 0 ? now : lastClaim + cooldown;
+    return {
+      wallet: req.params.wallet,
+      lastClaim,
+      claimCount: rec ? Number(rec.claimCount) : 0,
+      cooldownSecs: cooldown,
+      nextClaimAt,
+      ready: now >= nextClaimAt,
+    };
   } catch (e: any) {
     reply.code(503);
     return { error: e?.message ?? String(e) };

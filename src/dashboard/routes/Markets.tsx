@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { fetchMarkets, computeOdds, fmtCountdown, regimeFromBps, type OnchainMarket } from "../lib/bets";
+import FaucetButton from "../components/FaucetButton";
 
 export default function Markets() {
   const [markets, setMarkets] = useState<OnchainMarket[]>([]);
@@ -19,17 +20,24 @@ export default function Markets() {
         });
     };
     load();
-    const id = setInterval(load, 15_000);
+    const id = setInterval(load, 60_000);
     return () => { cancelled = true; clearInterval(id); };
   }, []);
 
-  if (loading) return <Pad>Loading markets…</Pad>;
-  if (err) return <Pad>Error: {err}</Pad>;
-  if (markets.length === 0) return <Pad>No markets yet. The next market will be created at the monthly cadence.</Pad>;
-
   return (
-    <div style={{ padding: 24, display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(320px, 1fr))", gap: 16 }}>
-      {markets.map((m) => <MarketCard key={m.marketId} m={m} />)}
+    <div style={{ padding: 24 }}>
+      <FaucetButton />
+      {loading ? (
+        <Pad>Loading markets…</Pad>
+      ) : err ? (
+        <Pad>Error: {err}</Pad>
+      ) : markets.length === 0 ? (
+        <Pad>No markets yet. The next market will be created at the monthly cadence.</Pad>
+      ) : (
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(320px, 1fr))", gap: 16 }}>
+          {markets.map((m) => <MarketCard key={m.marketId} m={m} />)}
+        </div>
+      )}
     </div>
   );
 }

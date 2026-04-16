@@ -8,6 +8,9 @@ pub const MARKET_SEED: &[u8] = b"market";
 pub const YES_SEED: &[u8] = b"yes";
 pub const NO_SEED: &[u8] = b"no";
 pub const VAULT_SEED: &[u8] = b"vault";
+pub const FAUCET_SEED: &[u8] = b"faucet";
+pub const FAUCET_VAULT_SEED: &[u8] = b"faucet_vault";
+pub const CLAIM_SEED: &[u8] = b"claim";
 
 pub const COLLATERAL_DECIMALS: u8 = 6;
 pub const FEE_BPS_DENOMINATOR: u64 = 10_000;
@@ -345,6 +348,125 @@ pub mod pvix {
         Ok(())
     }
 
+    pub fn init_faucet(
+        ctx: Context<InitFaucet>,
+        drip_amount: u64,
+        cooldown_secs: i64,
+    ) -> Result<()> {
+        require!(drip_amount > 0, PvixError::FaucetBadConfig);
+        require!(cooldown_secs > 0, PvixError::FaucetBadConfig);
+
+        let faucet = &mut ctx.accounts.faucet;
+        faucet.authority = ctx.accounts.authority.key();
+        faucet.collateral_mint = ctx.accounts.collateral_mint.key();
+        faucet.vault = ctx.accounts.faucet_vault.key();
+        faucet.drip_amount = drip_amount;
+        faucet.cooldown_secs = cooldown_secs;
+        faucet.total_claims = 0;
+        faucet.bump = ctx.bumps.faucet;
+        Ok(())
+    }
+
+    pub fn fund_faucet(ctx: Context<FundFaucet>, amount: u64) -> Result<()> {
+        require!(amount > 0, PvixError::FaucetBadConfig);
+        token::transfer(
+            CpiContext::new(
+                ctx.accounts.token_program.to_account_info(),
+                Transfer {
+                    from: ctx.accounts.funder_token_account.to_account_info(),
+                    to: ctx.accounts.faucet_vault.to_account_info(),
+                    authority: ctx.accounts.funder.to_account_info(),
+                },
+            ),
+            amount,
+        )?;
+        Ok(())
+    }
+
+    pub fn close_faucet(ctx: Context<CloseFaucet>) -> Result<()> {
+        require_keys_eq!(
+            ctx.accounts.authority.key(),
+            ctx.accounts.faucet.authority,
+            PvixError::Unauthorized
+        );
+
+        let faucet_bump = ctx.accounts.faucet.bump;
+        let seeds: &[&[u8]] = &[FAUCET_SEED, &[faucet_bump]];
+        let signer = &[seeds];
+
+        let vault_amount = ctx.accounts.faucet_vault.amount;
+        if vault_amount > 0 {
+            token::transfer(
+                CpiContext::new_with_signer(
+                    ctx.accounts.token_program.to_account_info(),
+                    Transfer {
+                        from: ctx.accounts.faucet_vault.to_account_info(),
+                        to: ctx.accounts.authority_token_account.to_account_info(),
+                        authority: ctx.accounts.faucet.to_account_info(),
+                    },
+                    signer,
+                ),
+                vault_amount,
+            )?;
+        }
+
+        token::close_account(CpiContext::new_with_signer(
+            ctx.accounts.token_program.to_account_info(),
+            token::CloseAccount {
+                account: ctx.accounts.faucet_vault.to_account_info(),
+                destination: ctx.accounts.authority.to_account_info(),
+                authority: ctx.accounts.faucet.to_account_info(),
+            },
+            signer,
+        ))?;
+
+        Ok(())
+    }
+
+    pub fn claim_faucet(ctx: Context<ClaimFaucet>) -> Result<()> {
+        let faucet = &mut ctx.accounts.faucet;
+        let claim = &mut ctx.accounts.claim_record;
+        let now = Clock::get()?.unix_timestamp;
+
+        if claim.last_claim != 0 {
+            let elapsed = now.saturating_sub(claim.last_claim);
+            require!(elapsed >= faucet.cooldown_secs, PvixError::FaucetCooldownActive);
+        }
+
+        require!(
+            ctx.accounts.faucet_vault.amount >= faucet.drip_amount,
+            PvixError::FaucetEmpty
+        );
+
+        let faucet_bump = faucet.bump;
+        let seeds: &[&[u8]] = &[FAUCET_SEED, &[faucet_bump]];
+        let signer = &[seeds];
+
+        token::transfer(
+            CpiContext::new_with_signer(
+                ctx.accounts.token_program.to_account_info(),
+                Transfer {
+                    from: ctx.accounts.faucet_vault.to_account_info(),
+                    to: ctx.accounts.claimer_token_account.to_account_info(),
+                    authority: faucet.to_account_info(),
+                },
+                signer,
+            ),
+            faucet.drip_amount,
+        )?;
+
+        claim.claimer = ctx.accounts.claimer.key();
+        claim.last_claim = now;
+        claim.claim_count = claim.claim_count.checked_add(1).ok_or(PvixError::MathOverflow)?;
+        claim.bump = ctx.bumps.claim_record;
+
+        faucet.total_claims = faucet
+            .total_claims
+            .checked_add(1)
+            .ok_or(PvixError::MathOverflow)?;
+        Ok(())
+    }
+
     pub fn redeem(ctx: Context<Redeem>, _market_id: u64, amount: u64) -> Result<()> {
         require!(amount > 0, PvixError::WrongSide);
         let market = &ctx.accounts.market;
@@ -448,6 +570,33 @@ pub struct Market {
 
 impl Market {
     pub const SIZE: usize = 8 + 8 + 2 + 8 + 8 + 1 + 1 + 2 + 1 + 32 + 32 + 32 + 8 + 8 + 8 + 8 + 1;
+}
+
+#[account]
+pub struct FaucetState {
+    pub authority: Pubkey,
+    pub collateral_mint: Pubkey,
+    pub vault: Pubkey,
+    pub drip_amount: u64,
+    pub cooldown_secs: i64,
+    pub total_claims: u64,
+    pub bump: u8,
+}
+
+impl FaucetState {
+    pub const SIZE: usize = 8 + 32 + 32 + 32 + 8 + 8 + 8 + 1;
+}
+
+#[account]
+pub struct ClaimRecord {
+    pub claimer: Pubkey,
+    pub last_claim: i64,
+    pub claim_count: u64,
+    pub bump: u8,
+}
+
+impl ClaimRecord {
+    pub const SIZE: usize = 8 + 32 + 8 + 8 + 1;
 }
 
 #[derive(Accounts)]
@@ -661,6 +810,128 @@ pub struct Redeem<'info> {
     pub token_program: Program<'info, Token>,
 }
 
+#[derive(Accounts)]
+pub struct InitFaucet<'info> {
+    #[account(
+        init,
+        payer = authority,
+        space = FaucetState::SIZE,
+        seeds = [FAUCET_SEED],
+        bump,
+    )]
+    pub faucet: Account<'info, FaucetState>,
+
+    pub collateral_mint: Account<'info, Mint>,
+
+    #[account(
+        init,
+        payer = authority,
+        token::mint = collateral_mint,
+        token::authority = faucet,
+        seeds = [FAUCET_VAULT_SEED],
+        bump,
+    )]
+    pub faucet_vault: Account<'info, TokenAccount>,
+
+    #[account(mut)]
+    pub authority: Signer<'info>,
+
+    pub system_program: Program<'info, System>,
+    pub token_program: Program<'info, Token>,
+    pub rent: Sysvar<'info, Rent>,
+}
+
+#[derive(Accounts)]
+pub struct FundFaucet<'info> {
+    #[account(seeds = [FAUCET_SEED], bump = faucet.bump)]
+    pub faucet: Account<'info, FaucetState>,
+
+    #[account(
+        mut,
+        seeds = [FAUCET_VAULT_SEED],
+        bump,
+        constraint = faucet_vault.key() == faucet.vault @ PvixError::WrongVault,
+    )]
+    pub faucet_vault: Account<'info, TokenAccount>,
+
+    #[account(
+        mut,
+        constraint = funder_token_account.owner == funder.key() @ PvixError::WrongSide,
+        constraint = funder_token_account.mint == faucet.collateral_mint @ PvixError::WrongCollateralMint,
+    )]
+    pub funder_token_account: Account<'info, TokenAccount>,
+
+    pub funder: Signer<'info>,
+    pub token_program: Program<'info, Token>,
+}
+
+#[derive(Accounts)]
+pub struct CloseFaucet<'info> {
+    #[account(
+        mut,
+        close = authority,
+        seeds = [FAUCET_SEED],
+        bump = faucet.bump,
+    )]
+    pub faucet: Account<'info, FaucetState>,
+
+    #[account(
+        mut,
+        seeds = [FAUCET_VAULT_SEED],
+        bump,
+        constraint = faucet_vault.key() == faucet.vault @ PvixError::WrongVault,
+    )]
+    pub faucet_vault: Account<'info, TokenAccount>,
+
+    #[account(
+        mut,
+        constraint = authority_token_account.owner == authority.key() @ PvixError::WrongSide,
+        constraint = authority_token_account.mint == faucet.collateral_mint @ PvixError::WrongCollateralMint,
+    )]
+    pub authority_token_account: Account<'info, TokenAccount>,
+
+    #[account(mut)]
+    pub authority: Signer<'info>,
+
+    pub token_program: Program<'info, Token>,
+}
+
+#[derive(Accounts)]
+pub struct ClaimFaucet<'info> {
+    #[account(mut, seeds = [FAUCET_SEED], bump = faucet.bump)]
+    pub faucet: Account<'info, FaucetState>,
+
+    #[account(
+        mut,
+        seeds = [FAUCET_VAULT_SEED],
+        bump,
+        constraint = faucet_vault.key() == faucet.vault @ PvixError::WrongVault,
+    )]
+    pub faucet_vault: Account<'info, TokenAccount>,
+
+    #[account(
+        init_if_needed,
+        payer = claimer,
+        space = ClaimRecord::SIZE,
+        seeds = [CLAIM_SEED, claimer.key().as_ref()],
+        bump,
+    )]
+    pub claim_record: Account<'info, ClaimRecord>,
+
+    #[account(
+        mut,
+        constraint = claimer_token_account.owner == claimer.key() @ PvixError::WrongSide,
+        constraint = claimer_token_account.mint == faucet.collateral_mint @ PvixError::WrongCollateralMint,
+    )]
+    pub claimer_token_account: Account<'info, TokenAccount>,
+
+    #[account(mut)]
+    pub claimer: Signer<'info>,
+
+    pub system_program: Program<'info, System>,
+    pub token_program: Program<'info, Token>,
+}
+
 #[error_code]
 pub enum PvixError {
     #[msg("Caller is not the oracle authority")]
@@ -699,4 +970,10 @@ pub enum PvixError {
     VoidGraceNotElapsed,
     #[msg("Cannot void: oracle is still eligible for capture")]
     CaptureStillViable,
+    #[msg("Faucet cooldown is still active for this wallet")]
+    FaucetCooldownActive,
+    #[msg("Faucet vault has insufficient balance for a claim")]
+    FaucetEmpty,
+    #[msg("Faucet drip amount or cooldown must be greater than zero")]
+    FaucetBadConfig,
 }

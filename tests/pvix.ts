@@ -1114,4 +1114,203 @@ describe("pvix", () => {
       expect(threw, "void with viable capture should fail").to.be.true;
     });
   });
+
+  describe("faucet", () => {
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const [faucetPda] = PublicKey.findProgramAddressSync(
+      [Buffer.from("faucet")],
+      program.programId
+    );
+    const [faucetVaultPda] = PublicKey.findProgramAddressSync(
+      [Buffer.from("faucet_vault")],
+      program.programId
+    );
+    const claimRecordPda = (claimer: PublicKey) =>
+      PublicKey.findProgramAddressSync(
+        [Buffer.from("claim"), claimer.toBuffer()],
+        program.programId
+      )[0];
+
+    const COOLDOWN_SECS = 5;
+    const DRIP = 1_000_000; // 1 USDC
+
+    it("initializes faucet with configured drip and cooldown", async () => {
+      await program.methods
+        .initFaucet(new anchor.BN(DRIP), new anchor.BN(COOLDOWN_SECS))
+        .accounts({
+          faucet: faucetPda,
+          collateralMint,
+          faucetVault: faucetVaultPda,
+          authority: provider.wallet.publicKey,
+          systemProgram: SystemProgram.programId,
+          tokenProgram: TOKEN_PROGRAM_ID,
+          rent: SYSVAR_RENT_PUBKEY,
+        } as any)
+        .rpc();
+
+      const f = await program.account.faucetState.fetch(faucetPda);
+      expect(f.authority.toString()).to.equal(provider.wallet.publicKey.toString());
+      expect(f.dripAmount.toNumber()).to.equal(DRIP);
+      expect(f.cooldownSecs.toNumber()).to.equal(COOLDOWN_SECS);
+      expect(f.totalClaims.toNumber()).to.equal(0);
+    });
+
+    it("admin funds faucet vault with USDC", async () => {
+      const adminAta = await getOrCreateAssociatedTokenAccount(
+        provider.connection,
+        payer,
+        collateralMint,
+        provider.wallet.publicKey
+      );
+      await mintTo(
+        provider.connection,
+        payer,
+        collateralMint,
+        adminAta.address,
+        provider.wallet.publicKey,
+        10 * DRIP
+      );
+
+      await program.methods
+        .fundFaucet(new anchor.BN(5 * DRIP))
+        .accounts({
+          faucet: faucetPda,
+          faucetVault: faucetVaultPda,
+          funderTokenAccount: adminAta.address,
+          funder: provider.wallet.publicKey,
+          tokenProgram: TOKEN_PROGRAM_ID,
+        } as any)
+        .rpc();
+
+      const vaultAcc = await getAccount(provider.connection, faucetVaultPda);
+      expect(Number(vaultAcc.amount)).to.equal(5 * DRIP);
+    });
+
+    it("first claim transfers 1 USDC and initializes ClaimRecord", async () => {
+      const claimer = Keypair.generate();
+      const sig = await provider.connection.requestAirdrop(
+        claimer.publicKey,
+        1_000_000_000
+      );
+      await provider.connection.confirmTransaction(sig);
+
+      const claimerAta = await getOrCreateAssociatedTokenAccount(
+        provider.connection,
+        payer,
+        collateralMint,
+        claimer.publicKey
+      );
+      const before = Number((await getAccount(provider.connection, claimerAta.address)).amount);
+
+      await program.methods
+        .claimFaucet()
+        .accounts({
+          faucet: faucetPda,
+          faucetVault: faucetVaultPda,
+          claimRecord: claimRecordPda(claimer.publicKey),
+          claimerTokenAccount: claimerAta.address,
+          claimer: claimer.publicKey,
+          systemProgram: SystemProgram.programId,
+          tokenProgram: TOKEN_PROGRAM_ID,
+        } as any)
+        .signers([claimer])
+        .rpc();
+
+      const after = Number((await getAccount(provider.connection, claimerAta.address)).amount);
+      expect(after - before).to.equal(DRIP);
+
+      const rec = await program.account.claimRecord.fetch(claimRecordPda(claimer.publicKey));
+      expect(rec.claimer.toString()).to.equal(claimer.publicKey.toString());
+      expect(rec.claimCount.toNumber()).to.equal(1);
+      expect(rec.lastClaim.toNumber()).to.be.greaterThan(0);
+
+      const f = await program.account.faucetState.fetch(faucetPda);
+      expect(f.totalClaims.toNumber()).to.be.greaterThan(0);
+    });
+
+    it("second claim within cooldown is rejected", async function () {
+      this.timeout(30_000);
+      const claimer = Keypair.generate();
+      const sig = await provider.connection.requestAirdrop(
+        claimer.publicKey,
+        1_000_000_000
+      );
+      await provider.connection.confirmTransaction(sig);
+
+      const claimerAta = await getOrCreateAssociatedTokenAccount(
+        provider.connection,
+        payer,
+        collateralMint,
+        claimer.publicKey
+      );
+
+      const doClaim = () =>
+        program.methods
+          .claimFaucet()
+          .accounts({
+            faucet: faucetPda,
+            faucetVault: faucetVaultPda,
+            claimRecord: claimRecordPda(claimer.publicKey),
+            claimerTokenAccount: claimerAta.address,
+            claimer: claimer.publicKey,
+            systemProgram: SystemProgram.programId,
+            tokenProgram: TOKEN_PROGRAM_ID,
+          } as any)
+          .signers([claimer])
+          .rpc();
+
+      await doClaim();
+
+      let threw = false;
+      try {
+        await doClaim();
+      } catch (e: any) {
+        threw = true;
+        expect(e.toString()).to.match(/FaucetCooldownActive/);
+      }
+      expect(threw, "second claim within cooldown should fail").to.be.true;
+    });
+
+    it("second claim after cooldown succeeds and increments count", async function () {
+      this.timeout(30_000);
+      const claimer = Keypair.generate();
+      const sig = await provider.connection.requestAirdrop(
+        claimer.publicKey,
+        1_000_000_000
+      );
+      await provider.connection.confirmTransaction(sig);
+
+      const claimerAta = await getOrCreateAssociatedTokenAccount(
+        provider.connection,
+        payer,
+        collateralMint,
+        claimer.publicKey
+      );
+
+      const doClaim = () =>
+        program.methods
+          .claimFaucet()
+          .accounts({
+            faucet: faucetPda,
+            faucetVault: faucetVaultPda,
+            claimRecord: claimRecordPda(claimer.publicKey),
+            claimerTokenAccount: claimerAta.address,
+            claimer: claimer.publicKey,
+            systemProgram: SystemProgram.programId,
+            tokenProgram: TOKEN_PROGRAM_ID,
+          } as any)
+          .signers([claimer])
+          .rpc();
+
+      await doClaim();
+      await sleep((COOLDOWN_SECS + 2) * 1000);
+      await doClaim();
+
+      const rec = await program.account.claimRecord.fetch(claimRecordPda(claimer.publicKey));
+      expect(rec.claimCount.toNumber()).to.equal(2);
+
+      const bal = Number((await getAccount(provider.connection, claimerAta.address)).amount);
+      expect(bal).to.equal(2 * DRIP);
+    });
+  });
 });

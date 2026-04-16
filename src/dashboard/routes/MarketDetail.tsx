@@ -6,6 +6,7 @@ import { Transaction } from "@solana/web3.js";
 import {
   createAssociatedTokenAccountIdempotentInstruction,
   getAssociatedTokenAddressSync,
+  getAccount,
   TOKEN_PROGRAM_ID,
 } from "@solana/spl-token";
 import { BN, buildProgram, COLLATERAL_MINT, marketPdas, SIDE_HIGHER } from "../lib/anchor";
@@ -24,7 +25,7 @@ export default function MarketDetail() {
         .then((m) => !cancelled && setMarket(m))
         .catch((e) => !cancelled && setErr(String(e.message ?? e)));
     load();
-    const t = setInterval(load, 10_000);
+    const t = setInterval(load, 30_000);
     return () => { cancelled = true; clearInterval(t); };
   }, [id]);
 
@@ -93,9 +94,28 @@ function BetPanel({ market }: { market: OnchainMarket }) {
   const [amountUsdc, setAmountUsdc] = useState("10");
   const [status, setStatus] = useState<string | null>(null);
   const [lastSig, setLastSig] = useState<string | null>(null);
+  const [usdcBalance, setUsdcBalance] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
 
   const tradingClose = market.expiry - 60 * 60;
   const closed = Date.now() / 1000 >= tradingClose || market.settled;
+
+  useEffect(() => {
+    if (!wallet.publicKey) { setUsdcBalance(null); return; }
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const ata = getAssociatedTokenAddressSync(COLLATERAL_MINT, wallet.publicKey!);
+        const acc = await getAccount(connection, ata);
+        if (!cancelled) setUsdcBalance(Number(acc.amount));
+      } catch {
+        if (!cancelled) setUsdcBalance(0);
+      }
+    };
+    load();
+    const id = setInterval(load, 60_000);
+    return () => { cancelled = true; clearInterval(id); };
+  }, [wallet.publicKey, connection, lastSig]);
 
   const amount = Math.floor(parseFloat(amountUsdc || "0") * 1e6);
   const extraYes = side === 0 ? amount : 0;
@@ -106,9 +126,11 @@ function BetPanel({ market }: { market: OnchainMarket }) {
   const afterMult = side === 0 ? after.yesMultiplier : after.noMultiplier;
 
   const placeBet = useCallback(async () => {
+    if (busy) return;
     if (!wallet.publicKey || !wallet.signTransaction) return;
     if (amount <= 0) { setStatus("Enter an amount > 0"); return; }
     if (closed) { setStatus("Market is closed"); return; }
+    setBusy(true);
     try {
       setStatus("Preparing transaction…");
       const program = buildProgram(connection, wallet as any);
@@ -140,24 +162,23 @@ function BetPanel({ market }: { market: OnchainMarket }) {
       tx.recentBlockhash = blockhash;
       tx.feePayer = wallet.publicKey;
 
-      const sim = await connection.simulateTransaction(tx);
-      if (sim.value.err) {
-        const logs = sim.value.logs?.join("\n") ?? "";
-        throw new Error(`Simulation failed: ${JSON.stringify(sim.value.err)}\n${logs}`);
-      }
-
       setStatus("Awaiting wallet signature…");
       const signed = await wallet.signTransaction(tx);
       setStatus("Sending transaction…");
-      const sig = await connection.sendRawTransaction(signed.serialize());
+      const sig = await connection.sendRawTransaction(signed.serialize(), {
+        skipPreflight: false,
+        maxRetries: 3,
+      });
       setStatus("Confirming…");
       await connection.confirmTransaction(sig, "confirmed");
       setLastSig(sig);
       setStatus("Bet placed");
     } catch (e: unknown) {
       setStatus(humanizeAnchorError(e));
+    } finally {
+      setBusy(false);
     }
-  }, [wallet, connection, market, side, amount, closed]);
+  }, [busy, wallet, connection, market, side, amount, closed]);
 
   if (!wallet.connected) {
     return (
@@ -170,6 +191,16 @@ function BetPanel({ market }: { market: OnchainMarket }) {
 
   return (
     <div style={{ background: "#0f1220", border: "1px solid #1a1d2e", borderRadius: 12, padding: 24 }}>
+      <div style={{
+        display: "flex", justifyContent: "space-between", alignItems: "center",
+        padding: "8px 12px", background: "#050710", border: "1px solid #1a1d2e",
+        borderRadius: 8, marginBottom: 16, fontSize: 13,
+      }}>
+        <span style={{ color: "#8b8fa3" }}>Your USDC</span>
+        <span style={{ fontWeight: 600 }}>
+          {usdcBalance == null ? "…" : `${(usdcBalance / 1e6).toFixed(2)} USDC`}
+        </span>
+      </div>
       <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
         <button
           onClick={() => setSide(0)}
@@ -203,13 +234,14 @@ function BetPanel({ market }: { market: OnchainMarket }) {
       </div>
       <button
         onClick={placeBet}
-        disabled={closed || amount <= 0}
+        disabled={closed || amount <= 0 || busy}
         style={{
           width: "100%", padding: 12, background: side === 0 ? "#10b981" : "#ef4444",
           color: "#050710", border: "none", borderRadius: 8, fontWeight: 600,
-          cursor: closed || amount <= 0 ? "not-allowed" : "pointer", opacity: closed || amount <= 0 ? 0.4 : 1,
+          cursor: closed || amount <= 0 || busy ? "not-allowed" : "pointer",
+          opacity: closed || amount <= 0 || busy ? 0.4 : 1,
         }}
-      >Bet {side === 0 ? "HIGHER" : "LOWER"} {parseFloat(amountUsdc || "0").toFixed(2)} USDC</button>
+      >{busy ? "Processing…" : `Bet ${side === 0 ? "HIGHER" : "LOWER"} ${parseFloat(amountUsdc || "0").toFixed(2)} USDC`}</button>
       {status && <div style={{ marginTop: 12, fontSize: 13 }}>{status}</div>}
       {lastSig && (
         <a href={explorerTxUrl(lastSig)} target="_blank" rel="noreferrer" style={{ display: "block", marginTop: 8, fontSize: 12, color: "#06b6d4" }}>
