@@ -176,9 +176,38 @@ anchor deploy --provider.cluster devnet
 # copy program id from `anchor keys list` → .env PVIX_PROGRAM_ID
 npm run e2e:devnet             # init → bet → settle → redeem
 npm run push                   # hourly SQLite → oracle
+FAUCET_FUND_USDC=50 npm run init-faucet   # 1 USDC / 1h faucet for the UI
 ```
 
-Devnet USDC collateral mint: `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU`.
+---
+
+## Deployed on devnet
+
+The program is live, upgradeable, and open — no allowlist, no access tokens. Anyone can read state, place bets, claim from the faucet, or CPI the oracle from their own program.
+
+| Account                     | Address                                          | What it is                                                                                                                                                               |
+| --------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Program**                 | `926UrWpsTXN4pRxkvVh9x6MZ4EUpFrjoR6DBW4KjrEmz`   | Anchor program (oracle + markets + faucet). [explorer](https://explorer.solana.com/address/926UrWpsTXN4pRxkvVh9x6MZ4EUpFrjoR6DBW4KjrEmz?cluster=devnet) · [solscan](https://solscan.io/account/926UrWpsTXN4pRxkvVh9x6MZ4EUpFrjoR6DBW4KjrEmz?cluster=devnet) |
+| **Upgrade authority**       | `2MJvnQSjXVJ8CeXExFkUp9oxiiMGKWWCdbfhFVKE7tsv`   | Admin wallet (also oracle authority + test-USDC mint authority).                                                                                                         |
+| **On-chain IDL**            | `AqVrXdx2jp1jUEgFmDDRHzVcjqgE7xQW9XahqPSkgjGP`   | Published on-chain — Anchor clients can fetch it without a local copy.                                                                                                   |
+| **OracleState PDA**         | `7GspgzCqqHgnNffFVkj8tPhyAbZhJQQeQyjFK5FWFcLp`   | `seeds=["oracle"]` — stores `current_pvix` (bps), `regime`, `last_updated`, `fee_bps`, `collateral_mint`, `treasury`.                                                    |
+| **Collateral mint (USDC)**  | `Ew5hVtMEFnSZVshEeCFUBagi1afuNz43LcnkvVxAfDYL`   | Test-USDC used by markets + faucet. 6 decimals. Admin is mint authority (devnet only).                                                                                   |
+| **FaucetState PDA**         | `9AmyJXXDxmtvTNnfeTABNnqou4mgdysrEarJX52StLjz`   | `seeds=["faucet"]` — `drip_amount=1 USDC`, `cooldown_secs=3600`.                                                                                                         |
+| **Faucet vault**            | `3XVnZYtrWhzDScCWjpWgkGqz2LcF2ShMwpBtSi7AQxRi`   | `seeds=["faucet_vault"]` — program-owned ATA holding the USDC dispensed by `claim_faucet`.                                                                               |
+| **Binary-options markets**  | live list: <https://vix-pi.vercel.app/markets>   | Each market has its own `Market` PDA + YES/NO SPL mints + vault, all derived from the `market_id`.                                                                       |
+
+Per-market PDAs derive deterministically from `market_id: u64`:
+
+- `Market` — `seeds=["market", market_id.to_le_bytes()]`
+- YES mint — `seeds=["yes", market_id.to_le_bytes()]`
+- NO mint — `seeds=["no", market_id.to_le_bytes()]`
+- Vault — `seeds=["vault", market_id.to_le_bytes()]`
+
+User-specific PDAs:
+
+- Faucet claim record — `seeds=["claim", claimer_pubkey]` (per-wallet cooldown state)
+
+Upgrade history is tracked in [DEPLOYMENT.md](DEPLOYMENT.md).
 
 ---
 

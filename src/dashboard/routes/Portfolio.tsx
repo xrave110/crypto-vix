@@ -29,7 +29,7 @@ export default function Portfolio() {
 
   useEffect(() => {
     load();
-    const t = setInterval(load, 15_000);
+    const t = setInterval(load, 60_000);
     return () => clearInterval(t);
   }, [load]);
 

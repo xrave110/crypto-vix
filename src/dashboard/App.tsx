@@ -4,7 +4,7 @@ import {
   type DashboardData, type PvixHistoryPoint, type WeightedHistoryPoint, type AssetMarket,
 } from "./api.js";
 
-const POLL_MS = 10_000;
+const POLL_MS = 60_000;
 
 const SOURCE_COLORS: Record<string, string> = {
   hyperliquid: "#a78bfa",
